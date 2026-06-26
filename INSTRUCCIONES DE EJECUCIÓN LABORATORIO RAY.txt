@@ -1,0 +1,97 @@
+Nombres: Christian Pérez Flores
+Benjamín Zamorano
+
+Antes que todo se debe tener la carpeta de qemu-deemo el cual contiene ray
+
+Paso 1: Levantar la Infraestructura Virtual (En Windows)
+Abrir PowerShell como Administrador y ejecutar bloque a bloque:
+
+# 1. Navegar a la carpeta del proyecto
+cd C:\qemu-cluster-demo\ray
+
+# 2. Permitir la ejecución de scripts locales (bypass de seguridad temporal)
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process
+
+# 3. Desbloquear el archivo si fue descargado de internet
+Unblock-File -Path .\start-all-debian-ray-nat.ps1
+
+# 4. Iniciar el clúster QEMU
+.\start-all-debian-ray-nat.ps1
+
+Paso 2: Conexión al Nodo Coordinador (En Windows)
+Abrir una nueva pestaña normal de PowerShell (dejando QEMU corriendo de fondo) y conectarse por SSH:
+
+ssh ray@127.0.0.1 -p 2320
+# (La contraseña es cluster)
+
+Paso 3: Configurar el Entorno y Generar el Código (Dentro de ray0)
+Una vez dentro de la máquina virtual de Debian, pegar el siguiente bloque completo. Esto activará el entorno y creará el script presentacion_ray.py automáticamente sin tener que usar editores de texto:
+
+# 1. Activar el entorno de Python
+. ~/ray-env/bin/activate
+cd ~/ray-demo
+
+# 2. Generar el script de Monte Carlo
+cat << 'EOF' > presentacion_ray.py
+import ray
+import random
+import time
+
+ray.init(address="auto")
+
+@ray.remote
+def lanzar_dardos(cantidad):
+    dentro_del_circulo = 0
+    for _ in range(cantidad):
+        x = random.random()
+        y = random.random()
+        if x**2 + y**2 <= 1.0:
+            dentro_del_circulo += 1
+    return dentro_del_circulo
+
+def benchmark_montecarlo(puntos_totales, particiones):
+    puntos_por_tarea = puntos_totales // particiones
+    t0 = time.time()
+    tareas = [lanzar_dardos.remote(puntos_por_tarea) for _ in range(particiones)]
+    total_dentro = sum(ray.get(tareas))
+    pi_estimado = 4 * total_dentro / puntos_totales
+    tiempo_total = time.time() - t0
+    return pi_estimado, tiempo_total
+
+def main():
+    puntos = 15000000 
+    print(f"\n[ DEMOSTRACIÓN: CÁLCULO DE PI CON {puntos:,} PUNTOS ]\n")
+    
+    print(">> Ejecutando Secuencial (1 Worker)...")
+    pi_seq, t1 = benchmark_montecarlo(puntos, 1)
+    
+    print(">> Ejecutando en Paralelo con Ray (2 Workers)...")
+    pi_par, t2 = benchmark_montecarlo(puntos, 2)
+    
+    speedup = t1 / t2
+    eficiencia = speedup / 2
+    
+    print("\n" + "="*60)
+    print(f"{'TABLA DE RENDIMIENTO DISTRIBUIDO (RAY)':^60}")
+    print("="*60)
+    print(f"{'Métrica':<25} | {'Resultado Observado':<15}")
+    print("-" * 60)
+    print(f"{'Tiempo Secuencial (T1)':<25} | {t1:>10.3f} s")
+    print(f"{'Tiempo Paralelo (Tp)':<25} | {t2:>10.3f} s")
+    print("-" * 60)
+    print(f"{'Aceleración / Speedup':<25} | {speedup:>10.2f}x")
+    print(f"{'Eficiencia del Sistema':<25} | {eficiencia:>10.2f}")
+    print("="*60 + "\n")
+
+if __name__ == "__main__":
+    main()
+EOF
+
+Paso 4: Orquestación y Ejecución Final (Dentro de ray0)
+Finalmente, el profesor solo debe encender el "Head Node" de Ray e inyectar el trabajo:
+
+# 1. Iniciar Ray ignorando el límite estricto de memoria emulada
+RAY_memory_monitor_refresh_ms=0 ray start --head --node-ip-address=127.0.0.1 --port=6379 --dashboard-host=0.0.0.0 --dashboard-port=8265
+
+# 2. Ejecutar el Job en el clúster
+ray job submit --address http://127.0.0.1:8265 --working-dir . -- python presentacion_ray.py
